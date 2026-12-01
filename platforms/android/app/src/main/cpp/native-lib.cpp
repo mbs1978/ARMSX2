@@ -53,6 +53,7 @@
 #include "USB/USB.h"
 #include "USB/deviceproxy.h"
 #include "USB/usb-mic/audiodev-oboe.h" // Android microphone capture (Audio settings, Microphone)
+#include "USB/usb-pad/usb-train.h"
 #include "DEV9/ACJV.h"
 #include "DEV9/ACSRAM.h"
 #include "common/ARCADE.h"
@@ -199,6 +200,8 @@ static JavaVM*    s_jvm              = nullptr;
 static jclass     s_NativeApp_class  = nullptr;  // GlobalRef
 static jmethodID  s_vmSetPaused_mid  = nullptr;
 static jmethodID  s_onPadRumble_mid  = nullptr;
+static jmethodID  s_onTrainControlOutput_mid = nullptr;
+static void OnShinkansenOutput(u32 port, const u8* data, size_t length);
 static jmethodID  s_playSound_mid    = nullptr;
 static jmethodID  s_onAutoTuneCommitted_mid = nullptr;
 static jmethodID  s_onAutoTuneDisplayScale_mid = nullptr;
@@ -452,6 +455,7 @@ Java_kr_co_iefriends_pcsx2_NativeApp_initialize(JNIEnv *env, jclass clazz,
         env->DeleteLocalRef(local);
         s_vmSetPaused_mid = env->GetStaticMethodID(s_NativeApp_class, "vmSetPaused", "(Z)V");
         s_onPadRumble_mid = env->GetStaticMethodID(s_NativeApp_class, "onPadRumble", "(III)V");
+        s_onTrainControlOutput_mid = env->GetStaticMethodID(s_NativeApp_class, "onTrainControlOutput", "(III)V");
         s_playSound_mid   = env->GetStaticMethodID(s_NativeApp_class, "playSound", "(Ljava/lang/String;)V");
         s_onAutoTuneCommitted_mid = env->GetStaticMethodID(s_NativeApp_class, "onAutoTuneCommitted",
             "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
@@ -487,6 +491,7 @@ Java_kr_co_iefriends_pcsx2_NativeApp_initialize(JNIEnv *env, jclass clazz,
     g_android_before_game_settings_load = &AndroidWriteStagedGameIni;
     AutoTune::g_on_committed = &AndroidOnAutoTuneCommitted;
     AutoTune::g_display_scaler = &s_android_display_scaler;
+    usb_pad::SetShinkansenOutputCallback(&OnShinkansenOutput);
     EmuFolders::AppRoot = _szPath;
     EmuFolders::DataRoot = _szPath;
     EmuFolders::SetResourcesDirectory();
@@ -2995,6 +3000,41 @@ Java_kr_co_iefriends_pcsx2_NativeApp_usbLightgunButton(JNIEnv*, jclass, jint por
     }
     USB::SetDeviceBindValue(static_cast<u32>(port), static_cast<u32>(bind),
         (pressed == JNI_TRUE) ? 1.0f : 0.0f);
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_kr_co_iefriends_pcsx2_NativeApp_usbTrainSetInput(JNIEnv*, jclass, jint port,
+                                                      jint brake, jint power,
+                                                      jint hat, jint buttons) {
+    if (!VMManager::HasValidVM() || port < 0 || port > 1)
+        return;
+    std::lock_guard<std::mutex> lk(s_pad_mutex);
+    const u32 uport = static_cast<u32>(port);
+    const char* dev_name = USB::DeviceTypeIndexToName(EmuConfig.USB.Ports[uport].DeviceType);
+    if (!dev_name || std::strcmp(dev_name, "TrainController") != 0)
+        return;
+
+    const float brake_f = static_cast<float>(std::clamp(static_cast<int>(brake), 0, 255)) / 255.0f;
+    const float power_f = static_cast<float>(std::clamp(static_cast<int>(power), 0, 255)) / 255.0f;
+    USB::SetDeviceBindValue(uport, usb_pad::CID_TC_BRAKE, brake_f);
+    USB::SetDeviceBindValue(uport, usb_pad::CID_TC_POWER, power_f);
+
+    const bool up    = (hat == 7 || hat == 0 || hat == 1);
+    const bool right = (hat == 1 || hat == 2 || hat == 3);
+    const bool down  = (hat == 3 || hat == 4 || hat == 5);
+    const bool left  = (hat == 5 || hat == 6 || hat == 7);
+    USB::SetDeviceBindValue(uport, usb_pad::CID_TC_UP,    up    ? 1.0f : 0.0f);
+    USB::SetDeviceBindValue(uport, usb_pad::CID_TC_RIGHT, right ? 1.0f : 0.0f);
+    USB::SetDeviceBindValue(uport, usb_pad::CID_TC_DOWN,  down  ? 1.0f : 0.0f);
+    USB::SetDeviceBindValue(uport, usb_pad::CID_TC_LEFT,  left  ? 1.0f : 0.0f);
+
+    USB::SetDeviceBindValue(uport, usb_pad::CID_TC_D,      (buttons & 0x01) ? 1.0f : 0.0f);
+    USB::SetDeviceBindValue(uport, usb_pad::CID_TC_C,      (buttons & 0x02) ? 1.0f : 0.0f);
+    USB::SetDeviceBindValue(uport, usb_pad::CID_TC_B,      (buttons & 0x04) ? 1.0f : 0.0f);
+    USB::SetDeviceBindValue(uport, usb_pad::CID_TC_A,      (buttons & 0x08) ? 1.0f : 0.0f);
+    USB::SetDeviceBindValue(uport, usb_pad::CID_TC_SELECT, (buttons & 0x10) ? 1.0f : 0.0f);
+    USB::SetDeviceBindValue(uport, usb_pad::CID_TC_START,  (buttons & 0x20) ? 1.0f : 0.0f);
 }
 
 // Where the frontend found the files an .acgame names (its ELF, media image and SRAM file); taken by
@@ -7273,6 +7313,57 @@ void Native::onPadRumble(int pad, int largeMotor, int smallMotor) {
     env->CallStaticVoidMethod(s_NativeApp_class, s_onPadRumble_mid,
                               static_cast<jint>(pad), static_cast<jint>(largeMotor),
                               static_cast<jint>(smallMotor));
+
+    if (attached) s_jvm->DetachCurrentThread();
+}
+
+static std::mutex s_train_output_mutex;
+static u64 s_last_train_output[2] = {};
+static bool s_last_train_output_valid[2] = {};
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_kr_co_iefriends_pcsx2_NativeApp_usbTrainResetOutputCache(JNIEnv*, jclass) {
+    std::lock_guard<std::mutex> lk(s_train_output_mutex);
+    s_last_train_output_valid[0] = false;
+    s_last_train_output_valid[1] = false;
+}
+
+static void OnShinkansenOutput(u32 port, const u8* data, size_t length) {
+    if (port > 1 || !data || length < 8) return;
+    if (!s_jvm || !s_NativeApp_class || !s_onTrainControlOutput_mid) return;
+
+    const u32 word0 = static_cast<u32>(data[0]) |
+                      (static_cast<u32>(data[1]) << 8) |
+                      (static_cast<u32>(data[2]) << 16) |
+                      (static_cast<u32>(data[3]) << 24);
+    const u32 word1 = static_cast<u32>(data[4]) |
+                      (static_cast<u32>(data[5]) << 8) |
+                      (static_cast<u32>(data[6]) << 16) |
+                      (static_cast<u32>(data[7]) << 24);
+    const u64 packed = static_cast<u64>(word0) | (static_cast<u64>(word1) << 32);
+    {
+        std::lock_guard<std::mutex> lk(s_train_output_mutex);
+        if (s_last_train_output_valid[port] && s_last_train_output[port] == packed)
+            return;
+        s_last_train_output[port] = packed;
+        s_last_train_output_valid[port] = true;
+    }
+
+    JNIEnv* env = nullptr;
+    bool attached = false;
+    const int status = s_jvm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    if (status == JNI_EDETACHED) {
+        if (s_jvm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+        attached = true;
+    } else if (status != JNI_OK) {
+        return;
+    }
+
+    env->CallStaticVoidMethod(s_NativeApp_class, s_onTrainControlOutput_mid,
+                              static_cast<jint>(port),
+                              static_cast<jint>(word0),
+                              static_cast<jint>(word1));
 
     if (attached) s_jvm->DetachCurrentThread();
 }

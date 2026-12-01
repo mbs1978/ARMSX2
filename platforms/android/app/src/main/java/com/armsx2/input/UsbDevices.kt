@@ -70,6 +70,9 @@ object UsbDevices {
     fun storedType(port: Int): String =
         runCatching { MainActivityRuntime.prefs.getString(KEY_TYPE.format(port), NONE) }.getOrNull() ?: NONE
 
+    fun storedSubtype(port: Int): Int =
+        runCatching { MainActivityRuntime.prefs.getInt(KEY_SUB.format(port), 0) }.getOrDefault(0)
+
     fun load() {
         for (p in 0..1) {
             portType[p].value =

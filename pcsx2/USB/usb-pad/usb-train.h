@@ -7,6 +7,8 @@
 #include "USB/qemu-usb/qusb.h"
 #include "USB/qemu-usb/desc.h"
 
+#include <cstddef>
+
 namespace usb_pad
 {
 	enum TrainDeviceTypes
@@ -17,6 +19,42 @@ namespace usb_pad
 		TRAIN_MASCON, // COTM-02001
 		MASTER_CONTROLLER, // VOK-00105 or VOK-00106 with OGCW-10001 adapter
 	};
+
+	enum TrainControlID
+	{
+		CID_TC_POWER,
+		CID_TC_BRAKE,
+		CID_TC_UP,
+		CID_TC_RIGHT,
+		CID_TC_DOWN,
+		CID_TC_LEFT,
+
+		// TCPP20009 sends the buttons in this order in the relevant byte
+		CID_TC_B,
+		CID_TC_A,
+		CID_TC_C,
+		CID_TC_D,
+		CID_TC_SELECT,
+		CID_TC_START,
+
+		// Ryojouhen controller has 7 buttons, map L/R onto existing indexes.
+		CID_TC_CAMERA,
+		CID_TC_L = CID_TC_C,
+		CID_TC_R = CID_TC_D,
+
+		// Train Mascon
+		CID_TC_ATS = CID_TC_D,
+		CID_TC_CLOSE = CID_TC_CAMERA,
+		CID_TC_POWER_UP,
+		CID_TC_POWER_DOWN,
+		CID_TC_REVERSER_UP,
+		CID_TC_REVERSER_DOWN,
+
+		BUTTONS_OFFSET = CID_TC_B,
+	};
+
+	using ShinkansenOutputCallback = void (*)(u32 port, const u8* data, size_t length);
+	void SetShinkansenOutputCallback(ShinkansenOutputCallback callback);
 
 	class TrainDevice final : public DeviceProxy
 	{

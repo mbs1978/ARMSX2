@@ -297,6 +297,12 @@ public class NativeApp {
 	/** Press/release one GUNCON_* binding on a port. */
 	public static native void usbLightgunButton(int port, int bind, boolean pressed);
 
+	/** Forward filtered Taito Shinkansen Controller (TCPP-20011) input to TrainController. */
+	public static native void usbTrainSetInput(int port, int brake, int power, int hat, int buttons);
+
+	/** Reset native-side deduplication for TrainController Shinkansen output reports. */
+	public static native void usbTrainResetOutputCache();
+
 	/** Cabinet controls, from the core's JVS_MODE (pcsx2/DEV9/ACJV.h). */
 	public static final int ARCADE_MODE_GENERIC = 0;
 	public static final int ARCADE_MODE_LIGHTGUN = 1;
@@ -661,6 +667,15 @@ public class NativeApp {
 		// its next JNI call.
 		try {
 			rumblePlayer(pad, largeMotor, smallMotor);
+		} catch (Throwable ignored) {
+		}
+	}
+
+	/** Called from native (IOP thread) when TrainController (Shinkansen) receives an 8-byte
+	 *  vendor control output transfer (0x40 / 0x09 / 0x0301) for LEDs, door lamp, and rumble. */
+	public static void onTrainControlOutput(int port, int word0, int word1) {
+		try {
+			com.armsx2.input.TaitoTrainUsbInput.INSTANCE.onOutputReport(port, word0, word1);
 		} catch (Throwable ignored) {
 		}
 	}

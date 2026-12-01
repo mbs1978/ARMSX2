@@ -2469,6 +2469,7 @@ open class MainActivityRuntime : ComponentActivity() {
                 com.armsx2.input.UsbDevices.load()
                 com.armsx2.input.Lightgun.load()
                 com.armsx2.input.UsbDevices.applyAtBoot()
+                com.armsx2.input.TaitoTrainUsbInput.onNativeReady()
             }
             // The Overlay tab's switch for the free-software notice at game start (#453).
             runCatching { NativeApp.setFreeSoftwareNotice(prefs.getBoolean("ui.freeSoftwareNotice", true)) }
@@ -2808,6 +2809,7 @@ open class MainActivityRuntime : ComponentActivity() {
         // slot routing (2 vs 8 slots) is correct from the first controller event.
         com.armsx2.input.PadRouter.multitapEnabled = ControllerMappings.multitapEnabled()
         com.armsx2.input.UsbRumble.start(this)
+        com.armsx2.input.TaitoTrainUsbInput.start(this)
         // #394: watch for controller unplug / re-enumeration so a departed pad frees its slot (see
         // inputDeviceListener). Registered until onDestroy so a sleep/wake remove is caught even
         // while the activity is paused.
@@ -6348,6 +6350,7 @@ open class MainActivityRuntime : ComponentActivity() {
         }
         // Real finish only — a configuration recreate must NOT tear the second-display panel
         // down (it would flicker away and rebuild on every rotation/density change).
+        runCatching { com.armsx2.input.TaitoTrainUsbInput.stop() }
         runCatching { com.armsx2.SecondScreen.release(applicationContext) }
         NativeApp.shutdown()
         // The game was stopped by the app's own exit. The VM thread's own clear races the kill

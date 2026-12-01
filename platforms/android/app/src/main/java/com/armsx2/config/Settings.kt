@@ -1200,6 +1200,9 @@ data class Settings(
             // would turn the setting on again.
             val picked = com.armsx2.input.UsbDevices.storedType(0)
             put("USB1", "Type", "string", if (picked == "singstar") com.armsx2.input.UsbDevices.NONE else picked)
+            if (picked == "TrainController") {
+                put("USB1", "TrainController_subtype", "int", com.armsx2.input.UsbDevices.storedSubtype(0).toString())
+            }
         }
         // Recompiler enables. Picked up by VMManager::ApplySettings →
         // SysCpuProviderPack rebind. Toggling these on a running VM swaps

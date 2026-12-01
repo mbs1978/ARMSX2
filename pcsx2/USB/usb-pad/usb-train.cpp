@@ -14,8 +14,16 @@
 #include "USB/qemu-usb/USBinternal.h"
 #include "USB/qemu-usb/desc.h"
 
+#include <atomic>
+
 namespace usb_pad
 {
+	static std::atomic<ShinkansenOutputCallback> s_shinkansen_output_callback{nullptr};
+
+	void SetShinkansenOutputCallback(ShinkansenOutputCallback callback)
+	{
+		s_shinkansen_output_callback.store(callback, std::memory_order_release);
+	}
 	const char* TrainDevice::Name() const
 	{
 		return TRANSLATE_NOOP("USB", "Train Controller");
@@ -42,39 +50,6 @@ namespace usb_pad
 		};
 		return subtypes;
 	}
-
-	enum TrainControlID
-	{
-		CID_TC_POWER,
-		CID_TC_BRAKE,
-		CID_TC_UP,
-		CID_TC_RIGHT,
-		CID_TC_DOWN,
-		CID_TC_LEFT,
-
-		// TCPP20009 sends the buttons in this order in the relevant byte
-		CID_TC_B,
-		CID_TC_A,
-		CID_TC_C,
-		CID_TC_D,
-		CID_TC_SELECT,
-		CID_TC_START,
-
-		// Ryojouhen controller has 7 buttons, map L/R onto existing indexes.
-		CID_TC_CAMERA,
-		CID_TC_L = CID_TC_C,
-		CID_TC_R = CID_TC_D,
-
-		// Train Mascon
-		CID_TC_ATS = CID_TC_D,
-		CID_TC_CLOSE = CID_TC_CAMERA,
-		CID_TC_POWER_UP,
-		CID_TC_POWER_DOWN,
-		CID_TC_REVERSER_UP,
-		CID_TC_REVERSER_DOWN,
-
-		BUTTONS_OFFSET = CID_TC_B,
-	};
 
 	std::span<const InputBindingInfo> TrainDevice::Bindings(u32 subtype) const
 	{
@@ -172,6 +147,19 @@ namespace usb_pad
 	static void train_handle_control(USBDevice* dev, USBPacket* p, int request, int value,
 		int index, int length, uint8_t* data)
 	{
+		TrainDeviceState* s = USB_CONTAINER_OF(dev, TrainDeviceState, dev);
+		if (s->type == TRAIN_SHINKANSEN &&
+			request == (VendorDeviceOutRequest | 0x09) &&
+			value == 0x0301 &&
+			length == 8 &&
+			data != nullptr)
+		{
+			if (const ShinkansenOutputCallback cb = s_shinkansen_output_callback.load(std::memory_order_acquire))
+				cb(s->port, data, static_cast<size_t>(length));
+			p->actual_length = length;
+			return;
+		}
+
 		if (usb_desc_handle_control(dev, p, request, value, index, length, data) < 0)
 			p->status = USB_RET_STALL;
 	}
